@@ -1,10 +1,18 @@
 [project]
 name = "backend"
 version = "0.1.0"
-description = "FastAPI backend"
+description = "Stateless text processing API for SmartJSON"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi[standard]>=0.115",
-    "sqlalchemy>=2.0",
-    "psycopg[binary]>=3.2",
 ]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.27",
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

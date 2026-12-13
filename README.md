@@ -1,49 +1,46 @@
-# FastAPI + Next.js Starter
+# SmartJSON
 
-A minimal monorepo for local development:
+SmartJSON is a small, stateless text-processing application. Submit text in the web interface and receive normalized text plus deterministic word, character, and line counts as structured JSON. Processing happens in the Python API; no external AI service or database is used.
 
-- **`backend/`** — Python [FastAPI](https://fastapi.tiangolo.com/) app with SQLAlchemy, run with [uv](https://docs.astral.sh/uv/)
-- **`frontend/`** — [Next.js](https://nextjs.org/) app (pages router, TypeScript, Tailwind CSS)
-- **Postgres** — runs in Docker via `docker compose`
+## Features
 
-## Ports
+- Normalizes leading/trailing whitespace and repeated spaces or tabs while preserving line breaks.
+- Reports the original and normalized text, word count, character count, and line count.
+- Validates input with Pydantic and limits requests to 10,000 characters.
+- Provides a responsive interface with request feedback, JSON copy, and clear controls.
 
-Nonstandard ports on purpose, so nothing collides with whatever you already have running on 3000/8000/5432. They're all descending digit runs:
+## Architecture and technology
 
-| Service  | URL                             |
-|----------|---------------------------------|
-| Frontend | http://localhost:**4321**       |
-| Backend  | http://localhost:**8765**       |
-| Postgres | `localhost:`**6543** (user `postgres`, password `postgres`, db `app`) |
+- **Backend:** Python 3.12+, FastAPI, Pydantic, Uvicorn.
+- **Frontend:** Next.js 15 Pages Router, React 19, TypeScript, Tailwind CSS 4.
+- **Tests:** Pytest and FastAPI TestClient.
+- **API:** The browser calls the FastAPI service directly. CORS allows `http://localhost:4321`.
+
+The backend is split into `app/main.py` (routes and app setup), `app/schemas.py` (request/response validation), and `app/processor.py` (text processing). The application has no persistence layer.
 
 ## Prerequisites
 
-- **Docker** (Docker Desktop or equivalent) — runs Postgres
-- **[uv](https://docs.astral.sh/uv/getting-started/installation/)** — runs the backend (installs Python 3.12 and all deps automatically; no local Python setup needed)
-- **Node.js 20+** — runs the frontend
+- Python 3.12 or newer
+- [uv](https://docs.astral.sh/uv/)
+- Node.js 20 or newer and npm
 
-You do **not** need a local Postgres or a local Python install.
+## Install and run
 
-## Running the app
+### Backend
 
-Three processes, three terminals (run each from the repo root):
-
-**1. Start Postgres**
-
-```sh
-docker compose up -d
-```
-
-**2. Start the backend** (port 8765)
+From the repository root:
 
 ```sh
 cd backend
+uv sync --group dev
 uv run fastapi dev app/main.py --port 8765
 ```
 
-The first run takes a moment while uv downloads Python and the dependencies.
+The API listens on `http://localhost:8765`.
 
-**3. Start the frontend** (port 4321)
+### Frontend
+
+In another terminal, from the repository root:
 
 ```sh
 cd frontend
@@ -51,70 +48,77 @@ npm install
 npm run dev
 ```
 
-**4. Verify:** open <http://localhost:4321> — the page shows "ok" for frontend, backend, and database. Interactive API docs are at <http://localhost:8765/docs>.
+Open <http://localhost:4321>.
 
-There's also a `Makefile` with shortcuts: `make db`, `make backend`, `make frontend`, `make psql`, `make db-reset`.
+The backend URL is read from `frontend/.env.development` as `NEXT_PUBLIC_API_URL`; its default is `http://localhost:8765`. For another environment, set that variable before building the frontend and allow the frontend origin in the backend CORS configuration.
 
-## Project structure
+## API
 
-```
-docker-compose.yml      # Postgres (the only containerized service)
-backend/
-  pyproject.toml        # deps: fastapi, sqlalchemy, psycopg
-  app/
-    main.py             # FastAPI app, CORS, /health + /fruits endpoints
-    db.py               # engine, SessionLocal, Base, get_db dependency
-    models.py           # SQLAlchemy models/tables (contains the sample table)
-frontend/
-  src/
-    pages/              # Next.js pages router (index + /fruits sample page)
-    lib/api.ts          # apiUrl() helper for calling the backend
-    styles/globals.css  # Tailwind entry point
+### `POST /api/process`
+
+Request:
+
+```json
+{
+  "text": "  John   purchased 5 laptops.\nPaid in naira.  "
+}
 ```
 
-## Sample feature: fruits
+Success response (`200 OK`):
 
-A tiny end-to-end example showing the full path DB → API → UI, useful as a pattern to copy (and safe to delete):
+```json
+{
+  "status": "success",
+  "data": {
+    "original_input": "  John   purchased 5 laptops.\nPaid in naira.  ",
+    "processed_text": "John purchased 5 laptops.\nPaid in naira.",
+    "word_count": 8,
+    "character_count": 40,
+    "line_count": 2
+  }
+}
+```
 
-- **Table**: `sample_fruits` in `backend/app/models.py`, seeded with a few rows on backend startup
-- **API**: `GET /fruits` in `backend/app/main.py` (try it at http://localhost:8765/docs)
-- **UI**: http://localhost:4321/fruits (`frontend/src/pages/fruits.tsx`) renders the table contents
+Empty or whitespace-only text, missing `text`, values of the wrong type, and text longer than 10,000 characters receive FastAPI's structured `422 Unprocessable Entity` validation response. Unexpected server errors return a generic `500` response without internal details.
 
-## Common tasks
+### Health and API documentation
 
-**Add a database table** — define a model in `backend/app/models.py` (example in the file's docstring), then restart the backend. Tables are created automatically on startup via `Base.metadata.create_all` — no migrations in this repo.
+- `GET /health` returns `{"status":"ok"}` when the stateless application is available.
+- Interactive Swagger UI: <http://localhost:8765/docs>
+- OpenAPI JSON: <http://localhost:8765/openapi.json>
 
-**Add a backend dependency**
+## Tests and checks
+
+From the repository root:
 
 ```sh
-cd backend && uv add <package>
+cd backend
+uv run pytest
 ```
 
-**Call the backend from the frontend** — use the helper so the base URL stays in one place:
-
-```ts
-import { apiUrl } from "@/lib/api";
-const res = await fetch(apiUrl("/health"));
-```
-
-CORS is already configured on the backend for `http://localhost:4321`.
-
-**Open a psql shell**
+Frontend checks:
 
 ```sh
-docker compose exec db psql -U postgres app
+cd frontend
+npm run lint
+npm run build
 ```
 
-**Reset the database** (wipes all data)
+The Makefile provides `make backend`, `make frontend`, `make test`, `make lint`, and `make build` shortcuts.
+
+## Production build
+
+Build the frontend with:
 
 ```sh
-docker compose down -v && docker compose up -d
+cd frontend
+npm run build
+npm run start
 ```
 
-**Stop everything** — Ctrl-C the two dev servers, then `docker compose down`.
+Run the backend with a production ASGI server, for example:
 
-## Troubleshooting
-
-- **Page shows an error for "Backend"** — the backend isn't running or crashed; check its terminal.
-- **Page shows an error for "Database"** — Postgres isn't up. Run `docker compose up -d` and give it a couple of seconds, then refresh.
-- **Port already in use** — something else is on 4321/8765/6543. Ports are set in `frontend/package.json` (`dev` script), the backend run command, and `docker-compose.yml`.
+```sh
+cd backend
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8765
+```

@@ -1,65 +1,50 @@
 import logging
-from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import insert, select, text
-from sqlalchemy.orm import Session
+from fastapi.responses import JSONResponse
 
-from .db import Base, engine, get_db
-from .models import sample_fruits
+from .processor import process_text
+from .schemas import ProcessRequest, ProcessResponse, ProcessResult
 
 logger = logging.getLogger("uvicorn.error")
 
-SEED_FRUITS = [
-    {"name": "Apple", "color": "red"},
-    {"name": "Banana", "color": "yellow"},
-    {"name": "Kiwi", "color": "green"},
-    {"name": "Blueberry", "color": "blue"},
-    {"name": "Plum", "color": "purple"},
-]
+app = FastAPI(title="SmartJSON API", version="1.0.0")
 
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Create tables for any models defined in models.py, and seed the
-    # sample table if it's empty.
-    try:
-        Base.metadata.create_all(engine)
-        with engine.begin() as conn:
-            if conn.execute(select(sample_fruits).limit(1)).first() is None:
-                conn.execute(insert(sample_fruits), SEED_FRUITS)
-    except Exception:
-        logger.warning(
-            "Could not connect to Postgres — is it running? Start it with: docker compose up -d"
-        )
-    yield
-
-
-app = FastAPI(title="Interview Backend", lifespan=lifespan)
-
-# The frontend dev server runs on a different origin, so allow it explicitly.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:4321"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 
-@app.get("/health")
-def health():
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-        database = "ok"
-    except Exception as exc:
-        database = f"error: {exc.__class__.__name__}"
-    return {"status": "ok", "database": database}
+@app.get("/health", tags=["health"])
+def health() -> dict[str, str]:
+    """Report that the stateless application is ready to process requests."""
+    return {"status": "ok"}
 
 
-@app.get("/fruits")
-def list_fruits(db: Session = Depends(get_db)):
-    rows = db.execute(select(sample_fruits)).mappings().all()
-    return [dict(row) for row in rows]
+@app.post("/api/process", response_model=ProcessResponse, tags=["processing"])
+def process(request: ProcessRequest) -> ProcessResponse:
+    """Normalize submitted text and return deterministic text statistics."""
+    result = process_text(request.text)
+    return ProcessResponse(status="success", data=result)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    """Return a stable error body without exposing implementation details."""
+    logger.error(
+        "Unhandled error while handling %s %s",
+        request.method,
+        request.url.path,
+        exc_info=exc,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"status": "error", "detail": "An unexpected error occurred."},
+    )
