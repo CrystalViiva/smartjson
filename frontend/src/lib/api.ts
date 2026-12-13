@@ -32,6 +32,9 @@ export async function processText(
 
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    if (response.status >= 500) {
+      throw new Error("The SmartJSON API encountered an unexpected error.");
+    }
     const detail = extractError(payload);
     throw new Error(detail ?? `Request failed with status ${response.status}.`);
   }
