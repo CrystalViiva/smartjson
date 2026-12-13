@@ -196,3 +196,31 @@ def test_http_server_error_does_not_expose_exception_detail() -> None:
 
     assert response.status_code == 500
     assert response.body == b'{"status":"error","detail":"An unexpected error occurred.","errors":[]}'
+
+
+def test_unexpected_error_handler_returns_generic_error_envelope() -> None:
+    from starlette.requests import Request
+
+    from app.main import unexpected_error_handler
+
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/test",
+            "headers": [],
+            "server": ("testserver", 80),
+            "client": ("testclient", 50000),
+        }
+    )
+    private_details = "C:\\private\\traceback.py token=secret"
+    response = asyncio.run(
+        unexpected_error_handler(request, RuntimeError(private_details))
+    )
+
+    assert response.status_code == 500
+    assert response.body == (
+        b'{"status":"error","detail":"An unexpected error occurred.","errors":[]}'
+    )
+    assert private_details.encode() not in response.body
+    assert b"Traceback" not in response.body

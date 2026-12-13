@@ -100,5 +100,9 @@ async def unexpected_error_handler(
     )
     return JSONResponse(
         status_code=500,
-        content={"status": "error", "detail": "An unexpected error occurred."},
+        content={
+            "status": "error",
+            "detail": "An unexpected error occurred.",
+            "errors": [],
+        },
     )
