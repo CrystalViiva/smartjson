@@ -134,3 +134,9 @@ uv run uvicorn app.main:app --host 0.0.0.0 --port 8765
 ```
 
 Set the backend's `SMARTJSON_CORS_ORIGINS` and frontend build's `NEXT_PUBLIC_API_URL` to their public deployment origins as described above.
+
+## Deployment
+
+The application is prepared for a separate frontend and API deployment. A practical free demo arrangement is a Vercel project rooted at `frontend` and a Render Web Service rooted at `backend`, both connected to this GitHub repository. On Render, install with `uv sync --frozen --no-dev` and start with `uv run uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set `NEXT_PUBLIC_API_URL` on Vercel to the Render API origin (without `/api/process`) and set `SMARTJSON_CORS_ORIGINS` on Render to the Vercel site origin. The frontend variable is read at build time, so redeploy after changing it.
+
+Free hosting has limits: Vercel Hobby is intended for personal, non-commercial use and can pause workloads when usage limits are reached. Render free web services spin down after 15 minutes without traffic, so the first request after idle can take about a minute. Review the providers' current [Vercel Hobby limits](https://vercel.com/docs/plans/hobby) and [Render free instance limits](https://render.com/docs/free) before relying on a public demo. Production deployment is not configured in this repository yet.

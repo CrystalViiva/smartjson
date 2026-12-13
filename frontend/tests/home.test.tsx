@@ -69,6 +69,46 @@ describe("SmartJSON home page", () => {
     expect(alert.textContent).toContain("text: Field required");
   });
 
+  it("shows a useful message when the backend cannot be reached", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    render(<Home />);
+
+    await userEvent.type(screen.getByRole("textbox", { name: "Your input" }), "Hello");
+    await userEvent.click(screen.getByRole("button", { name: /process input/i }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Could not reach the SmartJSON API. Check that the backend is running.",
+    );
+    expect(screen.getByText("READY")).toBeTruthy();
+  });
+
+  it("reports malformed successful responses without rendering broken data", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ status: "success" }) }),
+    );
+    render(<Home />);
+
+    await userEvent.type(screen.getByRole("textbox", { name: "Your input" }), "Hello");
+    await userEvent.click(screen.getByRole("button", { name: /process input/i }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The API returned an unexpected response.",
+    );
+    expect(screen.getByText("Your JSON will appear here")).toBeTruthy();
+  });
+
+  it("limits input to 10,000 characters and displays the input limit", async () => {
+    render(<Home />);
+    const input = screen.getByRole("textbox", { name: "Your input" }) as HTMLTextAreaElement;
+
+    await userEvent.click(input);
+    await userEvent.paste("a".repeat(10_001));
+
+    expect(input.value).toHaveLength(10_000);
+    expect(screen.getByText("10,000 / 10,000")).toBeTruthy();
+  });
+
   it("shows loading and successful response states", async () => {
     let resolveFetch!: (response: Response) => void;
     vi.stubGlobal(

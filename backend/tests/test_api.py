@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi.testclient import TestClient
 
 from app.main import app, configured_cors_origins
@@ -141,3 +143,56 @@ def test_cors_origin_configuration(monkeypatch) -> None:
         "https://example.com",
         "https://www.example.com",
     ]
+
+
+def test_cors_allows_configured_frontend_origin() -> None:
+    response = client.get(
+        "/health", headers={"Origin": "http://localhost:4321"}
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:4321"
+    assert "access-control-allow-credentials" not in response.headers
+
+
+def test_cors_does_not_allow_unconfigured_origin() -> None:
+    response = client.get(
+        "/health", headers={"Origin": "https://untrusted.example"}
+    )
+
+    assert response.status_code == 200
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_cors_preflight_allows_process_post_and_content_type() -> None:
+    response = client.options(
+        "/api/process",
+        headers={
+            "Origin": "http://localhost:4321",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:4321"
+    assert "POST" in response.headers["access-control-allow-methods"]
+    assert "content-type" in response.headers["access-control-allow-headers"].lower()
+
+
+def test_http_server_error_does_not_expose_exception_detail() -> None:
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from app.main import http_error_handler
+
+    request = Request({"type": "http", "method": "GET", "path": "/test"})
+    response = asyncio.run(
+        http_error_handler(
+            request,
+            HTTPException(status_code=500, detail="C:\\private\\traceback.py token=secret"),
+        )
+    )
+
+    assert response.status_code == 500
+    assert response.body == b'{"status":"error","detail":"An unexpected error occurred.","errors":[]}'

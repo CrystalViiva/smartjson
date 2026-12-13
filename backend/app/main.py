@@ -61,7 +61,12 @@ async def http_error_handler(
     request: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
     """Return HTTP errors in the same documented envelope as validation errors."""
-    detail = exc.detail if isinstance(exc.detail, str) else "Request failed."
+    # HTTP errors can include implementation details when raised by internal
+    # code. Keep server-side failures generic while preserving useful 4xx detail.
+    if exc.status_code >= 500:
+        detail = "An unexpected error occurred."
+    else:
+        detail = exc.detail if isinstance(exc.detail, str) else "Request failed."
     return JSONResponse(
         status_code=exc.status_code,
         content={"status": "error", "detail": detail, "errors": []},
