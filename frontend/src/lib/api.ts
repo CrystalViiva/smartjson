@@ -46,17 +46,20 @@ function extractError(payload: unknown): string | null {
     return null;
   }
   const detail = payload.detail;
-  if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) {
-    return detail
+  if (typeof detail !== "string") return null;
+
+  if ("errors" in payload && Array.isArray(payload.errors)) {
+    const messages = payload.errors
       .map((item) => {
-        if (typeof item !== "object" || item === null || !("msg" in item)) return null;
-        return typeof item.msg === "string" ? item.msg : null;
+        if (typeof item !== "object" || item === null || !("message" in item)) return null;
+        if (typeof item.message !== "string") return null;
+        const field = "field" in item && typeof item.field === "string" ? item.field : null;
+        return field ? `${field}: ${item.message}` : item.message;
       })
-      .filter((message): message is string => message !== null)
-      .join(" ");
+      .filter((message): message is string => message !== null);
+    if (messages.length > 0) return `${detail} ${messages.join(" ")}`;
   }
-  return null;
+  return detail;
 }
 
 function isProcessResponse(value: unknown): value is ProcessResponse {

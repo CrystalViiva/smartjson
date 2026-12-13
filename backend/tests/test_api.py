@@ -1,19 +1,20 @@
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import app, configured_cors_origins
 
 client = TestClient(app)
 
 
-def test_valid_input_and_response_structure() -> None:
-    response = client.post("/api/process", json={"text": "Example input"})
+def test_success_response_structure_and_original_input() -> None:
+    source = "Example input"
+    response = client.post("/api/process", json={"text": source})
 
     assert response.status_code == 200
     assert response.json() == {
         "status": "success",
         "data": {
-            "original_input": "Example input",
-            "processed_text": "Example input",
+            "original_input": source,
+            "processed_text": source,
             "word_count": 2,
             "character_count": 13,
             "line_count": 1,
@@ -21,69 +22,105 @@ def test_valid_input_and_response_structure() -> None:
     }
 
 
-def test_empty_input_is_rejected() -> None:
-    response = client.post("/api/process", json={"text": ""})
-
+def assert_validation_error(response, field: str, error_type: str) -> None:
     assert response.status_code == 422
-    assert "at least one" in response.json()["detail"][0]["msg"]
+    body = response.json()
+    assert body["status"] == "error"
+    assert body["detail"] == "Request validation failed."
+    assert body["errors"]
+    assert body["errors"][0]["field"] == field
+    assert body["errors"][0]["type"] == error_type
+    assert isinstance(body["errors"][0]["message"], str)
 
 
-def test_whitespace_only_input_is_rejected() -> None:
-    response = client.post("/api/process", json={"text": " \n\t "})
-
-    assert response.status_code == 422
-    assert "at least one" in response.json()["detail"][0]["msg"]
+def test_empty_and_whitespace_only_strings_are_rejected() -> None:
+    for value in ("", " \n\t "):
+        response = client.post("/api/process", json={"text": value})
+        assert_validation_error(response, "text", "value_error")
+        assert "at least one" in response.json()["errors"][0]["message"]
 
 
 def test_missing_text_field_is_rejected() -> None:
-    response = client.post("/api/process", json={})
-
-    assert response.status_code == 422
-    assert response.json()["detail"][0]["type"] == "missing"
-
-
-def test_invalid_data_type_is_rejected() -> None:
-    response = client.post("/api/process", json={"text": 42})
-
-    assert response.status_code == 422
+    assert_validation_error(
+        client.post("/api/process", json={}), "text", "missing"
+    )
 
 
-def test_input_over_maximum_length_is_rejected() -> None:
-    response = client.post("/api/process", json={"text": "a" * 10_001})
-
-    assert response.status_code == 422
-    assert response.json()["detail"][0]["type"] == "string_too_long"
-
-
-def test_input_at_maximum_length_is_accepted() -> None:
-    response = client.post("/api/process", json={"text": "a" * 10_000})
-
-    assert response.status_code == 200
-    assert response.json()["data"]["character_count"] == 10_000
+def test_wrong_input_type_is_rejected() -> None:
+    assert_validation_error(
+        client.post("/api/process", json={"text": 42}), "text", "string_type"
+    )
 
 
-def test_word_count() -> None:
-    response = client.post("/api/process", json={"text": "one two  three"})
+def test_input_over_limit_is_rejected_and_exact_limit_is_accepted() -> None:
+    too_long = client.post("/api/process", json={"text": "a" * 10_001})
+    assert_validation_error(too_long, "text", "string_too_long")
 
-    assert response.json()["data"]["word_count"] == 3
-
-
-def test_character_count_is_for_processed_text() -> None:
-    response = client.post("/api/process", json={"text": "  hello   world  "})
-
-    assert response.json()["data"]["character_count"] == len("hello world")
+    maximum = client.post("/api/process", json={"text": "a" * 10_000})
+    assert maximum.status_code == 200
+    assert maximum.json()["data"]["character_count"] == 10_000
 
 
-def test_line_count_preserves_line_breaks() -> None:
-    response = client.post("/api/process", json={"text": "first\nsecond\nthird"})
+def test_unexpected_request_fields_are_rejected() -> None:
+    response = client.post("/api/process", json={"text": "valid", "extra": True})
+    assert_validation_error(response, "extra", "extra_forbidden")
 
-    assert response.json()["data"]["line_count"] == 3
+
+def test_whitespace_separated_word_count_and_horizontal_normalization() -> None:
+    response = client.post("/api/process", json={"text": "  one   two\tthree  "})
+    data = response.json()["data"]
+
+    assert data["processed_text"] == "one two three"
+    assert data["word_count"] == 3
+    assert data["character_count"] == len("one two three")
+    assert data["original_input"] == "  one   two\tthree  "
 
 
-def test_whitespace_is_trimmed_and_normalized() -> None:
-    response = client.post("/api/process", json={"text": "  hello   world \n  next\tline  "})
+def test_internal_blank_lines_and_crlf_are_preserved_as_lines() -> None:
+    source = "  first\r\n\r\n  second\r\nthird  "
+    response = client.post("/api/process", json={"text": source})
+    data = response.json()["data"]
 
-    assert response.json()["data"]["processed_text"] == "hello world\nnext line"
+    assert data["original_input"] == source
+    assert data["processed_text"] == "first\n\nsecond\nthird"
+    assert data["word_count"] == 3
+    assert data["line_count"] == 4
+    assert data["character_count"] == len("first\n\nsecond\nthird")
+
+
+def test_leading_trailing_whitespace_and_punctuation_are_normalized_only_at_edges() -> None:
+    source = " \tHello,   world!\nIt's still here. \n "
+    response = client.post("/api/process", json={"text": source})
+    data = response.json()["data"]
+
+    assert data["original_input"] == source
+    assert data["processed_text"] == "Hello, world!\nIt's still here."
+    assert data["word_count"] == 5
+    assert data["line_count"] == 2
+
+
+def test_unicode_text_is_retained_and_counted() -> None:
+    source = "  こんにちは、   世界！\nCafé 😊  "
+    response = client.post("/api/process", json={"text": source})
+    data = response.json()["data"]
+    expected = "こんにちは、 世界！\nCafé 😊"
+
+    assert data["original_input"] == source
+    assert data["processed_text"] == expected
+    assert data["word_count"] == len(expected.split())
+    assert data["character_count"] == len(expected)
+    assert data["line_count"] == 2
+
+
+def test_http_exceptions_use_consistent_error_structure() -> None:
+    response = client.get("/not-found")
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "status": "error",
+        "detail": "Not Found",
+        "errors": [],
+    }
 
 
 def test_health_endpoint() -> None:
@@ -91,3 +128,16 @@ def test_health_endpoint() -> None:
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_cors_origin_configuration(monkeypatch) -> None:
+    monkeypatch.delenv("SMARTJSON_CORS_ORIGINS", raising=False)
+    assert configured_cors_origins() == ["http://localhost:4321"]
+
+    monkeypatch.setenv(
+        "SMARTJSON_CORS_ORIGINS", " https://example.com, , https://www.example.com "
+    )
+    assert configured_cors_origins() == [
+        "https://example.com",
+        "https://www.example.com",
+    ]
